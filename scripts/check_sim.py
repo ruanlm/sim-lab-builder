@@ -149,6 +149,65 @@ def scan_leak(html):
     return hits
 
 
+# ============================================================
+# 3D 模式专项（硬规范 10）：检测到 .sim3d 主舞台时生效
+# 原有九条对所有作品生效，3D 条款只追加校验，不替代任何一条
+# ============================================================
+def check_3d(html, oks, warns, fails, size_kb):
+    stage_cls = r'class="[^"]*\bsim3d(?:\s|")'
+    stages = len(re.findall(stage_cls, html))
+    if not stages:
+        return
+
+    oks.append('检测到 3D 舞台，追加硬规范 10 校验')
+    m = re.search(r'<html\b[^>]*data-3d-mode\s*=\s*["\'](css|webgl)["\']', html, re.I)
+    if not m:
+        fails.append('3D 舞台缺少 <html data-3d-mode="css|webgl">')
+        mode = ''
+    else:
+        mode = m.group(1).lower()
+        oks.append(f'3D 模式声明：{mode}')
+
+    for cid, label in [
+        ('sim3dView', '.sim3d-view 容器'),
+        ('sim3dWorld', '.sim3d-world 场景层'),
+        ('sim3dCanvas', '.sim3d-canvas 挂载点'),
+        ('sim3dReset', '⟲ 视角复位按钮'),
+        ('sim3dReplay', '↻ 重播按钮'),
+    ]:
+        if not re.search(r'id\s*=\s*["\']%s["\']' % cid, html):
+            fails.append(f'缺少 3D 组件节点：{label}（#{cid}）')
+
+    if 'sim3d-fallback' not in html:
+        fails.append('3D 舞台缺少 2D 降级提示层（.sim3d-fallback）')
+    if 'touch-action:none' not in html.replace(' ', '') or 'stopPropagation' not in html:
+        fails.append('3D 舞台缺少手势隔离（touch-action:none + stopPropagation），拖拽会误触页面或误提交')
+    print_blocks = [b.group(1) for b in re.finditer(r'@media\s+print\s*\{(.*?)\n\}', html, re.S | re.I)]
+    if not any('sim3d' in b for b in print_blocks):
+        fails.append('@media print 缺少 .sim3d 静态快照规则')
+
+    if 'check3dAction' in html or 'function H(' in html:
+        oks.append('3D 判分走散列校验（H / check3dAction）')
+    if 'sim3dState' in html or 'Store.save()' in html:
+        oks.append('3D 状态与答题进度同走暂存')
+    else:
+        warns.append('未见 3D 状态暂存字段（sim3dState），恢复作答时 3D 场景可能无法还原')
+
+    if mode == 'webgl':
+        if not ('t.WebGLRenderer=' in html or 'THREE.WebGLRenderer' in html):
+            fails.append('WebGL 模式未见内联 Three.js 引擎，请整段内联 assets/three_inline.js（禁止 CDN）')
+        if 'OrbitControls' not in html:
+            warns.append('未见内联 OrbitControls，3D 场景将无法拖拽旋转')
+        if 'window.SIM3D' not in html or 'window.__sim3dWebGLInit' not in html:
+            fails.append('WebGL 模式缺少 SIM3D 场景构建器或 __sim3dWebGLInit 挂载钩子')
+        if 'sim3d-webgl-active' not in html or 'sim3d-no-webgl' not in html:
+            warns.append('未见 WebGL 激活/降级类名，静态示意层可能未被正确切换')
+        if size_kb > 600:
+            warns.append(f'内联 3D 引擎后单文件 {size_kb:.0f} KB 属正常范围（约 700-760 KB），仍需确认零外链')
+
+    warns.append('3D 课件需手工验证：拖拽不误提交 / 复位与重播 / 无 WebGL 降级 / 3D 目标答案不明文 / 暂存还原')
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith('-')]
     strict = '--strict' in sys.argv
@@ -192,6 +251,15 @@ def main():
         fails.append(f'答案明文泄露：{detail}')
     else:
         oks.append('题库中无明文答案字段')
+
+    # ---- 3.1 编辑器导出残留（全局拦截） ----
+    if '/page/page_comm/inject.js' in html:
+        fails.append('存在低代码编辑器注入脚本 /page/page_comm/inject.js，离线打开会 404 且违反零外链')
+    if 'data-page-node-id' in html:
+        fails.append('存在编辑器导出残留属性 data-page-node-id，应清理')
+
+    # ---- 3.2 3D 模式专项（检测到 .sim3d 时生效） ----
+    check_3d(html, oks, warns, fails, size_kb)
 
     # ---- 4. 体积粗查 ----
     if size_kb < 8:

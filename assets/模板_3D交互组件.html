@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-3d-mode="css">
+<head>
+<meta charset="utf-8">
+<title>sim-lab-builder · 3D 交互组件骨架（复制片段用）</title>
+<style>
+/* ===== 3D 舞台：沿用 01-21 深蓝色板，不另起浅色皮肤 ===== */
+.sim3d{
+  position:relative;height:340px;border-radius:12px;overflow:hidden;
+  touch-action:none;user-select:none;
+  border:1px solid var(--line,#2a3a5c);
+  background:radial-gradient(520px 260px at 50% 38%,rgba(74,158,255,.16),transparent 70%),
+             linear-gradient(180deg,#16203a,#0d1526);
+  perspective:1000px;
+}
+.sim3d-view{
+  position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  transform-style:preserve-3d;cursor:grab;
+}
+.sim3d-view:active{cursor:grabbing;}
+.sim3d-world{
+  position:relative;width:420px;height:250px;transform-style:preserve-3d;
+  transform:rotateX(-22deg) rotateY(-28deg) scale(1);
+  transition:transform .16s ease-out;
+}
+.sim3d.dragging .sim3d-world{transition:none;}
+.sim3d-layer{
+  position:absolute;left:20px;top:96px;width:380px;height:58px;
+  display:flex;align-items:center;justify-content:center;
+  font-size:17px;font-weight:700;color:var(--text,#e8eef8);
+  border:1px solid rgba(56,217,192,.55);border-radius:10px;
+  background:linear-gradient(135deg,rgba(74,158,255,.34),rgba(56,217,192,.16));
+  box-shadow:0 10px 26px rgba(0,0,0,.3);
+  opacity:0;transform:translateZ(0) translateY(16px);
+  transition:opacity .5s ease,transform .55s cubic-bezier(.2,.8,.3,1);
+}
+.sim3d-layer[data-l="0"]{transform:translateZ(90px);}
+.sim3d-layer[data-l="1"]{transform:translateZ(30px);}
+.sim3d-layer[data-l="2"]{transform:translateZ(-30px);}
+.sim3d-layer[data-l="3"]{transform:translateZ(-90px);}
+.sim3d.play .sim3d-layer{opacity:1;}
+.sim3d.play .sim3d-layer[data-l="0"]{transform:translateZ(90px) translateY(0);transition-delay:.05s;}
+.sim3d.play .sim3d-layer[data-l="1"]{transform:translateZ(30px) translateY(0);transition-delay:.18s;}
+.sim3d.play .sim3d-layer[data-l="2"]{transform:translateZ(-30px) translateY(0);transition-delay:.31s;}
+.sim3d.play .sim3d-layer[data-l="3"]{transform:translateZ(-90px) translateY(0);transition-delay:.44s;}
+.sim3d-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;}
+.sim3d-canvas[hidden]{display:none;}
+.sim3d-fallback{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  display:none;padding:14px 20px;border:1px dashed var(--line,#2a3a5c);
+  border-radius:10px;background:rgba(13,21,38,.92);
+  color:var(--muted,#8fa3c0);font-size:15px;text-align:center;max-width:80%;
+}
+.sim3d-no-webgl .sim3d-fallback{display:block;}
+.sim3d-webgl-active .sim3d-world{display:none;}
+.sim3d-webgl-active .sim3d-fallback{display:none;}
+.sim3d-reset,.sim3d-replay{
+  position:absolute;bottom:10px;font:inherit;font-size:13px;
+  color:var(--muted,#8fa3c0);background:rgba(255,255,255,.04);
+  border:1px solid var(--line,#2a3a5c);border-radius:999px;
+  padding:4px 12px;cursor:pointer;
+}
+.sim3d-reset{right:96px;}
+.sim3d-replay{right:12px;}
+.sim3d-reset:hover,.sim3d-replay:hover{color:var(--teal,#38d9c0);border-color:rgba(56,217,192,.5);}
+@media print{
+  .sim3d-view{transform:none !important;}
+  .sim3d-world{transform:rotateX(-16deg) rotateY(-20deg) scale(.85) !important;}
+  .sim3d-layer{opacity:1 !important;}
+  .sim3d-reset,.sim3d-replay{display:none !important;}
+  .sim3d-fallback{display:block !important;position:static;transform:none;}
+}
+</style>
+</head>
+<body>
+
+<!-- ===== 1. 舞台片段：粘贴到「知识演示」或「操作练习」容器内 ===== -->
+<div class="sim3d" id="sim3d" data-3d-mode="css">
+  <div class="sim3d-view" id="sim3dView">
+    <div class="sim3d-world" id="sim3dWorld">
+      <div class="sim3d-layer" data-l="0">应用层 · HTTP / DNS</div>
+      <div class="sim3d-layer" data-l="1">运输层 · TCP / UDP</div>
+      <div class="sim3d-layer" data-l="2">网络层 · IP / ICMP</div>
+      <div class="sim3d-layer" data-l="3">数据链路层 · 以太网</div>
+    </div>
+    <canvas class="sim3d-canvas" id="sim3dCanvas" hidden></canvas>
+  </div>
+  <div class="sim3d-fallback">当前环境不支持 3D 加速，已切换为静态示意，不影响作答与判分。</div>
+  <button class="sim3d-reset" id="sim3dReset" type="button">⟲ 视角复位</button>
+  <button class="sim3d-replay" id="sim3dReplay" type="button">↻ 重播</button>
+</div>
+
+<script>
+/* ===== 2. 控制器片段（2D CSS 3D 与 WebGL 具象场景通用） =====
+   对应 assets/three_inline.js 整段内联时，放在本控制器之前。
+   注释中不写脚本开闭标签字面量，避免 HTML 解析提前截断。 */
+(function(){
+  var box = document.getElementById('sim3d');
+  var view = document.getElementById('sim3dView');
+  var world = document.getElementById('sim3dWorld');
+  var canvas = document.getElementById('sim3dCanvas');
+  if(!box || !view) return;
+
+  var rx = -22, ry = -28, dragging = false, px = 0, py = 0;
+  var mode = document.documentElement.getAttribute('data-3d-mode') || 'css';
+
+  function apply(){
+    if(world) world.style.transform =
+      'rotateX(' + rx + 'deg) rotateY(' + ry + 'deg) scale(1)';
+  }
+  function reset(){
+    rx = -22; ry = -28; apply();
+    if(window.SIM3D && window.SIM3D.reset) window.SIM3D.reset();
+  }
+  function replay(){
+    box.classList.remove('play');
+    void box.offsetWidth;
+    box.classList.add('play');
+    if(window.SIM3D && window.SIM3D.replay) window.SIM3D.replay();
+  }
+
+  /* 手势隔离：阻断冒泡，避免误触页面滚动或误提交答案 */
+  ['touchstart','touchmove','touchend','pointerdown','wheel'].forEach(function(ev){
+    box.addEventListener(ev, function(e){ e.stopPropagation(); }, {passive:true});
+  });
+  view.addEventListener('pointerdown', function(e){
+    dragging = true; px = e.clientX; py = e.clientY;
+    box.classList.add('dragging');
+    try{ view.setPointerCapture(e.pointerId); }catch(err){}
+  });
+  view.addEventListener('pointermove', function(e){
+    if(!dragging) return;
+    ry += (e.clientX - px) * 0.35;
+    rx -= (e.clientY - py) * 0.30;
+    rx = Math.max(-60, Math.min(20, rx));
+    px = e.clientX; py = e.clientY;
+    apply();
+  });
+  view.addEventListener('pointerup', function(){ dragging = false; box.classList.remove('dragging'); });
+  view.addEventListener('pointercancel', function(){ dragging = false; box.classList.remove('dragging'); });
+
+  document.getElementById('sim3dReset').onclick = reset;
+  document.getElementById('sim3dReplay').onclick = replay;
+  box.classList.add('play');
+
+  /* ===== 3. WebGL 具象场景挂载钩子（仅 data-3d-mode="webgl" 时生效） =====
+     把 assets/three_inline.js 内联后，在 window.SIM3D 注册场景构建函数：
+       window.SIM3D = { create(view,canvas), reset(), replay(), check3dAction(token) };
+  */
+  window.__sim3dWebGLInit = function(){
+    if(mode !== 'webgl' || !window.SIM3D || !canvas) return false;
+    try{
+      window.SIM3D.create(view, canvas);
+      canvas.hidden = false;
+      box.classList.add('sim3d-webgl-active');
+      return true;
+    }catch(err){
+      box.classList.add('sim3d-no-webgl');
+      return false;
+    }
+  };
+  window.__sim3dWebGLInit();
+})();
+
+/* ===== 4. 3D 操作判分联动片段：正确目标只存散列，不写明文 =====
+   若任务涉及 3D 目标点选/连线，调用 check3dAction(操作标识, 目标散列, ...)：
+     正确 → 走 addScore() 逐题写分 + Store.save() + 反馈；
+     错误 → 提示重来、不前进、不计分；
+     同时把已摆好的 3D 状态存入 STATE.sim3dState，暂存恢复时重建。
+*/
+function check3dAction(token, targetHash, onRight, onWrong){
+  var _S = ['mM','2#','q'].join('');
+  function H(s){
+    var h1 = 0x811c9dc5, h2 = 0x01000193;
+    var t = _S + '|' + String(s);
+    for(var i=0;i<t.length;i++){
+      var c = t.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+      h2 = Math.imul((h2 + c) | 0, 2246822519) >>> 0;
+    }
+    return h1.toString(16).padStart(8,'0') + h2.toString(16).padStart(8,'0');
+  }
+  if(H(token) === targetHash){ onRight && onRight(); }
+  else { onWrong && onWrong(); }
+}
+</script>
+</body>
+</html>
